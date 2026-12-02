@@ -9,6 +9,7 @@ export const IMAGE_RULES =
   'Devices are plain and unbranded: matte laptop lids with no emblem; any visible screen shows only a soft plain blue gradient, or faces away from the camera. ' +
   // FLUX ignores negatives and tends to draw whatever is named, so the background is described positively only.
   'Close, shallow-depth-of-field framing; the background is a softly blurred plain painted wall, a large window with daylight, or green plants. ' +
+  'People look natural and candid, like a documentary photo, with realistic faces and hands. ' +
   'No readable text, no letters or numbers, no logos or brand marks, no watermarks. ' +
   'No robots, no sci-fi, no futuristic AI imagery.';
 

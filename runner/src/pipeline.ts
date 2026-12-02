@@ -50,6 +50,7 @@ function withImageFixes(spec: RenderSpec, fixes: string): RenderSpec {
   switch (spec.kind) {
     case 'image': case 'story': return { ...spec, image_prompt: add(spec.image_prompt) };
     case 'reel': return { ...spec, scenes: spec.scenes.map((s) => (s.type === 'photo' ? { ...s, image_prompt: add(s.image_prompt)! } : s)) };
+    case 'carousel': return { ...spec, slides: spec.slides.map((s) => ({ ...s, image_prompt: add(s.image_prompt) })) };
     default: return spec;
   }
 }
@@ -65,8 +66,10 @@ function planFromRecord(f: Record<string, any>) {
     segment: f.segment,
     format: f.format,
     topic: f.topic,
-    angle: f.hook ? `Planned hook idea: ${f.hook}` : undefined,
-    cta: 'Choose the approved CTA from CLAUDE.md §4 that best fits this pillar (Engage posts: engagement prompt plus a soft CTA).',
+    // The Planner writes "Angle: … · CTA: …" into hook; older hand-written rows hold a hook idea.
+    angle: f.hook ? (String(f.hook).startsWith('Angle:') ? String(f.hook).split(' · CTA:')[0].replace(/^Angle:\s*/, '') : `Planned hook idea: ${f.hook}`) : undefined,
+    cta: String(f.hook ?? '').match(/CTA:\s*(.+)$/)?.[1]?.trim()
+      ?? 'Choose the approved CTA from CLAUDE.md §4 that best fits this pillar (Engage posts: engagement prompt plus a soft CTA).',
     utm_campaign: week ? `${when.getFullYear()}-w${week.padStart(2, '0')}` : `${when.getFullYear()}-posts`,
     approved_proof: [] as string[],
   };
@@ -92,7 +95,7 @@ function toRenderRequest(postId: string, spec: RenderSpec): { endpoint: string; 
   switch (spec.kind) {
     case 'none': return null;
     case 'image': return { endpoint: '/render/image', body: { postId, headline: spec.headline, sub: spec.sub, tag: spec.tag, ...image(spec.image_prompt) } };
-    case 'carousel': return { endpoint: '/render/carousel', body: { postId, slides: normaliseSlides(spec.slides) } };
+    case 'carousel': return { endpoint: '/render/carousel', body: { postId, slides: normaliseSlides(spec.slides).map(({ image_prompt, ...s }) => ({ ...s, ...image(s.kind !== 'point' ? image_prompt : undefined) })) } };
     case 'story': return { endpoint: '/render/story', body: { postId, headline: spec.headline, sub: spec.sub, tag: spec.tag, button: spec.button, ...image(spec.image_prompt) } };
     case 'reel': return {
       endpoint: '/render/reel',
