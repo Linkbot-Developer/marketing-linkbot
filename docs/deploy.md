@@ -35,6 +35,7 @@ After the first deploy, render one reel and watch memory (`free -m`, `pm2 monit`
 4. **Secrets:** as `hex`, fill in `/srv/marketing-linkbot/.env` from `.env.example` (the script creates it empty with `chmod 600`). On the server, set:
    - `RENDERER_API_KEY`: **use the existing key** from the marketing team (shared privately). n8n already holds the same value in the credential "[Marketing] Renderer API key", which W2 uses to call the server. The deploy refuses to run without it, because the renderer would otherwise answer anyone. If you ever change it, change both.
    - `RENDERER_URL=http://127.0.0.1:8787`
+   - For publishing (n8n W8): `META_PAGE_ACCESS_TOKEN`, `META_PAGE_ID` and `META_IG_USER_ID`, the same values as in the marketing team's own `.env` (shared privately, never in chat or GitHub).
 5. **GitHub secrets** (this repo: Settings → Secrets and variables → Actions). These are separate from the website's `DO_*` secrets, so a deploy can't land on the wrong server:
    - `MARKETING_DO_HOST`: the droplet's IP
    - `MARKETING_DO_USER`: `hex`

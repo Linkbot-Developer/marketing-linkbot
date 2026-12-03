@@ -7,6 +7,7 @@
     "run": "tsx src/cli.ts",
     "daily": "tsx src/cli.ts --daily",
     "plan": "tsx src/plan.ts",
+    "publish": "tsx src/publish.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

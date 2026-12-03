@@ -249,6 +249,43 @@ throw new Error('The server did not start weekly planning (HTTP ' + r.statusCode
 };
 w1.connections = chain(...w1.nodes.map((n) => n.name));
 
+// ---------- W8 - Publish ----------
+// Every 10 minutes: looks in Lark Base for approved posts whose time has come on a connected platform
+// (Settings publish_platforms, default Facebook and Instagram). Only if there is one, and pause_publishing is off,
+// it asks the server to publish (renderer POST /jobs/publish → runner src/publish.ts), which posts through the
+// Meta Graph API, writes platform_post_id / published_at / status, and tells the alerts group. Failures reach W11.
+const w8 = {
+  name: '[Marketing] W8 - Publish',
+  nodes: [
+    { name: 'Every 10 minutes', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: pos(0), parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 10 }] } } },
+    larkToken(220),
+    readSettings(440),
+    http('Find approved posts', 660, {
+      method: 'POST', url: `${LARK}/bitable/v1/apps/${APP}/tables/${CONTENT}/records/search?page_size=500`, sendBody: true, specifyBody: 'json',
+      jsonBody: JSON.stringify({ filter: { conjunction: 'or', conditions: ['approved', 'scheduled'].map((v) => ({ field_name: 'status', operator: 'is', value: [v] })) } }),
+    }),
+    code('Anything due?', 880, `${SETTINGS_JS}
+if (settings.pause_publishing === true || settings.pause_publishing === 'true') return [];
+const platforms = Array.isArray(settings.publish_platforms) ? settings.publish_platforms : ['facebook', 'instagram'];
+const now = Date.now();
+const due = ($input.first().json.data?.items ?? []).filter((r) => {
+  const f = r.fields;
+  return platforms.includes(flat(f.platform)) && f.scheduled_at && f.scheduled_at <= now && !flat(f.platform_post_id);
+}).map((r) => flat(r.fields.post_id));
+return due.length ? [{ json: { due } }] : [];`),
+    { name: 'Publish on the server', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: pos(1100),
+      parameters: { method: 'POST', url: `${RENDERER_PUBLIC}/jobs/publish`, authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
+        options: { timeout: 30000, response: { response: { fullResponse: true, neverError: true } } } },
+      credentials: { httpHeaderAuth: { id: credIds.renderer?.id, name: credIds.renderer?.name } } },
+    code('Check the reply', 1320, `
+const r = $input.first().json;
+// 202 = started; 409 = a publish run is already going (fine). Anything else is an error, so W11 alerts the group.
+if (r.statusCode === 202 || r.statusCode === 409) return [{ json: { ok: true, status: r.statusCode, due: $('Anything due?').first().json.due, job: r.body } }];
+throw new Error('The server did not start publishing (HTTP ' + r.statusCode + '): ' + JSON.stringify(r.body ?? '').slice(0, 300));`),
+  ],
+};
+w8.connections = chain(...w8.nodes.map((n) => n.name));
+
 // ---------- W11 - Error alerts ----------
 // Every [Marketing] workflow names W11 as its error workflow; a failure posts a short alert to the alerts group.
 const w11 = {
@@ -326,7 +363,7 @@ const activate = process.argv.includes('--activate') ? process.argv.slice(proces
 mkdirSync(path.join(here, 'workflows'), { recursive: true });
 
 let errorWorkflow = '';
-for (const wf of [w11, w1, w2, w4, w5, w7]) {
+for (const wf of [w11, w1, w2, w4, w5, w7, w8]) {
   if (!wf.name.startsWith('[Marketing]')) throw new Error('refusing to touch a non-marketing workflow');
   const wfSettings = wf === w11 ? settings : { ...settings, errorWorkflow };
   const body = { name: wf.name, nodes: wf.nodes.map((n, i) => ({ id: `${i + 1}`.padStart(2, '0') + '-' + n.name.replace(/\W+/g, '-').toLowerCase(), ...n })), connections: wf.connections, settings: wfSettings };

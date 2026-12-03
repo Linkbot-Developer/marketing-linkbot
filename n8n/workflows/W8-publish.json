@@ -1,0 +1,238 @@
+{
+  "name": "[Marketing] W8 - Publish",
+  "nodes": [
+    {
+      "id": "01-every-10-minutes",
+      "name": "Every 10 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "02-lark-token",
+      "name": "Lark token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://open.larksuite.com/open-apis/auth/v3/tenant_access_token/internal",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {}
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "XG0w1tH8E3yi3hwH",
+          "name": "[Marketing] Lark app (tenant token)"
+        }
+      }
+    },
+    {
+      "id": "03-read-settings",
+      "name": "Read settings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Lark token').first().json.tenant_access_token }}"
+            }
+          ]
+        },
+        "options": {},
+        "method": "POST",
+        "url": "https://open.larksuite.com/open-apis/bitable/v1/apps/UnVYbyvm2anu0dsmiQ1lGpcsgRh/tables/tbl1qgo2zdmi4cfY/records/search?page_size=100",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}"
+      }
+    },
+    {
+      "id": "04-find-approved-posts",
+      "name": "Find approved posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Lark token').first().json.tenant_access_token }}"
+            }
+          ]
+        },
+        "options": {},
+        "method": "POST",
+        "url": "https://open.larksuite.com/open-apis/bitable/v1/apps/UnVYbyvm2anu0dsmiQ1lGpcsgRh/tables/tblBUzCMudCo8xPZ/records/search?page_size=500",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"filter\":{\"conjunction\":\"or\",\"conditions\":[{\"field_name\":\"status\",\"operator\":\"is\",\"value\":[\"approved\"]},{\"field_name\":\"status\",\"operator\":\"is\",\"value\":[\"scheduled\"]}]}}"
+      }
+    },
+    {
+      "id": "05-anything-due-",
+      "name": "Anything due?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "\nconst flat = (v) => Array.isArray(v) ? v.map((s) => s.text ?? s).join('') : v;\nconst settings = {};\nfor (const r of $('Read settings').first().json.data.items ?? []) {\n  const raw = String(flat(r.fields.value) ?? '');\n  try { settings[flat(r.fields.setting)] = JSON.parse(raw); } catch { settings[flat(r.fields.setting)] = raw; }\n}\nif (settings.pause_publishing === true || settings.pause_publishing === 'true') return [];\nconst platforms = Array.isArray(settings.publish_platforms) ? settings.publish_platforms : ['facebook', 'instagram'];\nconst now = Date.now();\nconst due = ($input.first().json.data?.items ?? []).filter((r) => {\n  const f = r.fields;\n  return platforms.includes(flat(f.platform)) && f.scheduled_at && f.scheduled_at <= now && !flat(f.platform_post_id);\n}).map((r) => flat(r.fields.post_id));\nreturn due.length ? [{ json: { due } }] : [];"
+      }
+    },
+    {
+      "id": "06-publish-on-the-server",
+      "name": "Publish on the server",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://renderer.linkbot.sg/jobs/publish",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "d5fDddBnMYJjOU3N",
+          "name": "[Marketing] Renderer API key"
+        }
+      }
+    },
+    {
+      "id": "07-check-the-reply",
+      "name": "Check the reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "\nconst r = $input.first().json;\n// 202 = started; 409 = a publish run is already going (fine). Anything else is an error, so W11 alerts the group.\nif (r.statusCode === 202 || r.statusCode === 409) return [{ json: { ok: true, status: r.statusCode, due: $('Anything due?').first().json.due, job: r.body } }];\nthrow new Error('The server did not start publishing (HTTP ' + r.statusCode + '): ' + JSON.stringify(r.body ?? '').slice(0, 300));"
+      }
+    }
+  ],
+  "connections": {
+    "Every 10 minutes": {
+      "main": [
+        [
+          {
+            "node": "Lark token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lark token": {
+      "main": [
+        [
+          {
+            "node": "Read settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read settings": {
+      "main": [
+        [
+          {
+            "node": "Find approved posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find approved posts": {
+      "main": [
+        [
+          {
+            "node": "Anything due?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything due?": {
+      "main": [
+        [
+          {
+            "node": "Publish on the server",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish on the server": {
+      "main": [
+        [
+          {
+            "node": "Check the reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Singapore",
+    "saveManualExecutions": true,
+    "errorWorkflow": "<W11 id>"
+  }
+}

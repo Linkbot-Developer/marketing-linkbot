@@ -1,6 +1,7 @@
 // Background jobs that n8n starts on the server.
 //   POST /jobs/daily   → today's content generation (W2)          → 202 { jobId }, 409 if already running
 //   POST /jobs/plan    → plan the next weeks into the bank (W1)    → 202 { jobId }, 409 if already running
+//   POST /jobs/publish → publish approved posts that are due (W8)  → 202 { jobId }, 409 if already running
 //   GET  /jobs/<id>    → { kind, status, exitCode, startedAt, finishedAt, logTail }
 // On the droplet the daily run goes through deploy/run-daily.sh with FORCE=1, which holds data/run-daily.lock,
 // so a run started by hand and one started by n8n can never overlap. Output goes to logs/runner.log.
@@ -11,7 +12,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { REPO_DIR } from './config.js';
 
-export type JobKind = 'daily' | 'plan';
+export type JobKind = 'daily' | 'plan' | 'publish';
 interface Job { id: string; kind: JobKind; status: 'running' | 'done' | 'failed'; exitCode: number | null; startedAt: string; finishedAt?: string; log: string[] }
 const jobs = new Map<string, Job>();
 const current: Partial<Record<JobKind, Job>> = {};
@@ -20,7 +21,7 @@ const RUNNER_DIR = path.join(REPO_DIR, 'runner');
 const tsx = path.join(RUNNER_DIR, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
 function command(kind: JobKind) {
-  if (kind === 'plan') return spawn(process.execPath, [tsx, 'src/plan.ts'], { cwd: RUNNER_DIR, env: process.env });
+  if (kind === 'plan' || kind === 'publish') return spawn(process.execPath, [tsx, `src/${kind}.ts`], { cwd: RUNNER_DIR, env: process.env });
   return process.platform === 'win32'
     ? spawn(process.execPath, [tsx, 'src/cli.ts', '--daily'], { cwd: RUNNER_DIR, env: process.env })
     : spawn('bash', [path.join(REPO_DIR, 'deploy', 'run-daily.sh')], { cwd: REPO_DIR, env: { ...process.env, FORCE: '1' } });

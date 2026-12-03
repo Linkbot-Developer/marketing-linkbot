@@ -2,7 +2,7 @@
 //   GET  /health                       → { ok, version }                (no auth)
 //   POST /render/image|carousel|story|reel  (JSON body, Bearer auth)  → { jobId, files[], meta }
 //   GET  /files/<jobId>/<name>         → the rendered file              (Bearer auth)
-//   POST /jobs/daily · /jobs/plan · GET /jobs/<id> → start / check generation (W2) and planning (W1) (Bearer auth)
+//   POST /jobs/daily · /jobs/plan · /jobs/publish · GET /jobs/<id> → start / check generation (W2), planning (W1), publishing (W8) (Bearer auth)
 // Renders run one at a time (a queue), because video rendering is CPU-heavy.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -81,8 +81,9 @@ const server = createServer(async (req, res) => {
     if (!authorised(req)) return send(res, 401, { error: 'Unauthorised' });
 
     // Today's content generation, started by n8n (W2). It runs in the background; the reply comes at once.
-    if (req.method === 'POST' && (url.pathname === '/jobs/daily' || url.pathname === '/jobs/plan')) {
-      const { started, job } = startJob(url.pathname === '/jobs/plan' ? 'plan' : 'daily');
+    const jobKind = ({ '/jobs/daily': 'daily', '/jobs/plan': 'plan', '/jobs/publish': 'publish' } as const)[url.pathname as '/jobs/daily'];
+    if (req.method === 'POST' && jobKind) {
+      const { started, job } = startJob(jobKind);
       console.log(`${url.pathname} ${started ? 'started' : 'already running'} ${job.id}`);
       return send(res, started ? 202 : 409, { jobId: job.id, status: job.status, startedAt: job.startedAt });
     }
