@@ -2,7 +2,7 @@
 //   GET  /health                       → { ok, version }                (no auth)
 //   POST /render/image|carousel|story|reel  (JSON body, Bearer auth)  → { jobId, files[], meta }
 //   GET  /files/<jobId>/<name>         → the rendered file              (Bearer auth)
-//   POST /jobs/daily · GET /jobs/<id>  → start / check today's generation (n8n W2; Bearer auth)
+//   POST /jobs/daily · /jobs/plan · GET /jobs/<id> → start / check generation (W2) and planning (W1) (Bearer auth)
 // Renders run one at a time (a queue), because video rendering is CPU-heavy.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { renderCarousel } from './render/carousel.js';
 import { renderImage } from './render/image.js';
 import { renderReel } from './render/reel.js';
 import { renderStory } from './render/story.js';
-import { jobView, startDaily } from './jobs.js';
+import { jobView, startJob } from './jobs.js';
 
 const VERSION = '0.1.0';
 const MAX_BODY = 30 * 1024 * 1024; // allows a few base64 images
@@ -81,9 +81,9 @@ const server = createServer(async (req, res) => {
     if (!authorised(req)) return send(res, 401, { error: 'Unauthorised' });
 
     // Today's content generation, started by n8n (W2). It runs in the background; the reply comes at once.
-    if (req.method === 'POST' && url.pathname === '/jobs/daily') {
-      const { started, job } = startDaily();
-      console.log(`/jobs/daily ${started ? 'started' : 'already running'} ${job.id}`);
+    if (req.method === 'POST' && (url.pathname === '/jobs/daily' || url.pathname === '/jobs/plan')) {
+      const { started, job } = startJob(url.pathname === '/jobs/plan' ? 'plan' : 'daily');
+      console.log(`${url.pathname} ${started ? 'started' : 'already running'} ${job.id}`);
       return send(res, started ? 202 : 409, { jobId: job.id, status: job.status, startedAt: job.startedAt });
     }
     const jobMatch = url.pathname.match(/^\/jobs\/([\w-]+)$/);

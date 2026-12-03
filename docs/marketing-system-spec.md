@@ -296,3 +296,8 @@ Build one phase at a time, each working end to end. At the end of each: how to t
   - **Free backup AI:** Cloudflare Workers AI takes over when Gemini is used up or overloaded (Llama 4 Scout writes, GPT-OSS 120B checks, Mistral Small sees images), capped at 6,000 of the 10,000 free daily neurons to protect image generation. Backup-made posts are flagged on the approval card.
   - Headings are sentence-cased and Markdown links removed automatically, whichever AI writes.
   - Daily generation moved to the server (n8n W2 on, PC task off).
+- **2 Dec 2026:**
+  - **W1 Plan week built** (`runner/src/plan.ts`, renderer `POST /jobs/plan`, n8n W1 on Mondays): keeps a bank of the next 3 posting weeks planned, skips `blackout_dates`, and its plan is checked by code before rows are created. Weeks 2 and 3 of 2027 (11–24 Jan) planned.
+  - Year-end break: no posts from 7 Dec 2026 to 3 Jan 2027; the week-49 batch moved to 4–9 Jan 2027.
+  - Generation now works up to 28 days ahead, so the bank is written and sent for approval early.
+  - W4 sends approval cards one at a time (Lark limits messages per group).

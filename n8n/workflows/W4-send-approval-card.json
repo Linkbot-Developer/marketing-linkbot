@@ -238,13 +238,23 @@
             }
           ]
         },
-        "options": {},
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        },
         "method": "POST",
         "url": "=https://open.larksuite.com/open-apis/im/v1/messages?receive_id_type={{ $json.receive_type }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ receive_id: $json.receive_id, msg_type: \"interactive\", content: $json.content }) }}"
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
     },
     {
       "id": "11-save-card-id-on-the-post",

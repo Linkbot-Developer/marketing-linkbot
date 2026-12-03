@@ -21,6 +21,15 @@ npm run run -- --post W49-IG-02 --dry    # no writes to Lark (files still saved 
 ```
 Settings come from the Lark Base **Settings** table (`max_generation_attempts`, `agent_switches.generator`, `ai_quota`, `plan_days_ahead`, `posts_per_week`) and from `.env` (`AI_TEXT_PROVIDER`, `GEMINI_TEXT_MODELS`, `CLAUDE_MODEL`).
 
+## Planning (W1): a bank of upcoming posts
+`npm run plan` (n8n W1 runs it every Monday through the server) keeps the next `plan_weeks_ahead` posting weeks planned (default 3, starting at least `plan_days_ahead` days from today):
+- Each empty week gets exactly `posts_per_week` posts, at the allowed `posting_times`, following the `content_mix`, with topics that don't repeat recent ones. Until there are approved case studies, it plans no "prove" posts.
+- `blackout_dates` (holidays, breaks) never get posts, and a fully blacked-out week is skipped.
+- The AI's plan is checked by code (counts, times, open days, one post per platform per day) and retried with feedback if wrong. IDs are assigned as `W<ISO week>-<LI|IG|FB|TT>-<n>`.
+- `--week YYYY-MM-DD` plans one specific week; `--dry` shows the plan without writing.
+
+Generation then picks planned posts up to `ai_quota.generate_days_ahead` days ahead (now 28), so the bank is written and sent for approval in good time.
+
 ## Runs automatically every day
 **On the server** (once it's live), n8n **W2** starts it at 17:00 Singapore time through the renderer's `POST /jobs/daily`, which runs `deploy/run-daily.sh` (see `docs/deploy.md`).
 

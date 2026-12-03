@@ -6,6 +6,7 @@
   "scripts": {
     "run": "tsx src/cli.ts",
     "daily": "tsx src/cli.ts --daily",
+    "plan": "tsx src/plan.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

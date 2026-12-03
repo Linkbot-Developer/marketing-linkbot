@@ -49,7 +49,8 @@ Statuses (field `status` in Content):
 - **W7 Deadline guard:** hourly at :35. Overdue posts become `skipped`, their card is greyed out and the group is told. ✅
 - **W11 Error alerts:** the Error Trigger. Every `[Marketing]` workflow names it, and failures post to Settings `alerts_chat`. ✅
 - **W2 Daily generation:** every day at 17:00 SGT, calls the server's `POST /jobs/daily` with the renderer key (n8n credential). "Started" or "already running" is fine; anything else alerts through W11. **Off until the server is live.**
-- **To build:** W1 Plan week · W6 Schedule · W8 Publish · W9 Analytics · W10 Reports · W12 Token maintenance.
+- **W1 Plan week:** every Monday 09:00 SGT, calls `POST /jobs/plan`, which keeps the next 3 posting weeks planned (Settings `plan_weeks_ahead`, `blackout_dates`). **Off until the server has the new code.**
+- **To build:** W6 Schedule · W8 Publish · W9 Analytics · W10 Reports · W12 Token maintenance.
 
 The workflows are code: `n8n/build.mjs` creates or updates them through the n8n API and exports git-safe copies to `n8n/workflows/`. Don't edit them by hand in the n8n UI; change `build.mjs` and redeploy (`node n8n/build.mjs`).
 
@@ -67,7 +68,7 @@ The workflows are code: `n8n/build.mjs` creates or updates them through the n8n 
   - `GET /health`
   - `POST /render/{image,carousel,story,reel}`
   - `GET /files/<job>/<name>`
-  - `POST /jobs/daily` (start today's generation; 202, or 409 if running) · `GET /jobs/<id>` (status and log tail)
+  - `POST /jobs/daily` (start today's generation) · `POST /jobs/plan` (fill the post bank) · both 202, or 409 if already running · `GET /jobs/<id>` (status and log tail)
 - **Until the server exists:** the Windows scheduled task "Linkbot Marketing - Daily generation" runs `scripts/daily-run.ps1` at 16:30 PC time. **On switch-over day, switch on W2, then disable the PC task**: each machine has its own quota counter, so running both would spend the free AI quota twice.
 
 ## Security

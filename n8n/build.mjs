@@ -116,8 +116,10 @@ const card = {
   body: { elements: els },
 };
 return { json: { record_id: p.record_id, receive_type: p.receive_type, receive_id: p.receive_id, content: JSON.stringify(card) } };`, 'runOnceForEachItem'),
+    // Lark limits how fast one group can receive messages: send cards one at a time, 1.5 s apart, and retry a refusal.
     http('Send card', 1760, { method: 'POST', url: `=${LARK}/im/v1/messages?receive_id_type={{ $json.receive_type }}`, sendBody: true, specifyBody: 'json',
-      jsonBody: '={{ JSON.stringify({ receive_id: $json.receive_id, msg_type: "interactive", content: $json.content }) }}' }),
+      jsonBody: '={{ JSON.stringify({ receive_id: $json.receive_id, msg_type: "interactive", content: $json.content }) }}',
+      options: { batching: { batch: { batchSize: 1, batchInterval: 1500 } } } }, { retryOnFail: true, maxTries: 3, waitBetweenTries: 3000 }),
     http('Save card id on the post', 1980, { method: 'PUT', url: `=${LARK}/bitable/v1/apps/${APP}/tables/${CONTENT}/records/{{ $('Build card').item.json.record_id }}`, sendBody: true, specifyBody: 'json',
       jsonBody: '={{ JSON.stringify({ fields: { card_message_id: $json.data.message_id } }) }}' }),
   ],
@@ -226,6 +228,27 @@ throw new Error('The server did not start the daily generation (HTTP ' + r.statu
 };
 w2.connections = chain(...w2.nodes.map((n) => n.name));
 
+// ---------- W1 - Plan week ----------
+// Every Monday: asks the server to plan any empty weeks in the bank (renderer POST /jobs/plan → runner src/plan.ts).
+// Settings plan_weeks_ahead (bank size), blackout_dates (holidays). Off until the server has /jobs/plan. Failures reach W11.
+const w1 = {
+  name: '[Marketing] W1 - Plan week',
+  nodes: [
+    { name: 'Every Monday 09:00 SGT', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: pos(0),
+      parameters: { rule: { interval: [{ field: 'weeks', weeksInterval: 1, triggerAtDay: [1], triggerAtHour: 9, triggerAtMinute: 0 }] } } },
+    { name: 'Plan the bank on the server', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: pos(220),
+      parameters: { method: 'POST', url: `${RENDERER_PUBLIC}/jobs/plan`, authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
+        options: { timeout: 30000, response: { response: { fullResponse: true, neverError: true } } } },
+      credentials: { httpHeaderAuth: { id: credIds.renderer?.id, name: credIds.renderer?.name } } },
+    code('Check the reply', 440, `
+const r = $input.first().json;
+// 202 = started; 409 = already planning (fine). Anything else is an error, so W11 alerts the group.
+if (r.statusCode === 202 || r.statusCode === 409) return [{ json: { ok: true, status: r.statusCode, job: r.body } }];
+throw new Error('The server did not start weekly planning (HTTP ' + r.statusCode + '): ' + JSON.stringify(r.body ?? '').slice(0, 300));`),
+  ],
+};
+w1.connections = chain(...w1.nodes.map((n) => n.name));
+
 // ---------- W11 - Error alerts ----------
 // Every [Marketing] workflow names W11 as its error workflow; a failure posts a short alert to the alerts group.
 const w11 = {
@@ -303,7 +326,7 @@ const activate = process.argv.includes('--activate') ? process.argv.slice(proces
 mkdirSync(path.join(here, 'workflows'), { recursive: true });
 
 let errorWorkflow = '';
-for (const wf of [w11, w2, w4, w5, w7]) {
+for (const wf of [w11, w1, w2, w4, w5, w7]) {
   if (!wf.name.startsWith('[Marketing]')) throw new Error('refusing to touch a non-marketing workflow');
   const wfSettings = wf === w11 ? settings : { ...settings, errorWorkflow };
   const body = { name: wf.name, nodes: wf.nodes.map((n, i) => ({ id: `${i + 1}`.padStart(2, '0') + '-' + n.name.replace(/\W+/g, '-').toLowerCase(), ...n })), connections: wf.connections, settings: wfSettings };

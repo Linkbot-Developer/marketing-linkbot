@@ -10,7 +10,26 @@ export const prompts = {
   copywriter: () => system('agents/copywriter.md'),
   brandChecker: () => system('agents/brand-checker.md'),
   visualQc: () => system('agents/visual-qc.md'),
+  planner: () => system('agents/planner.md'),
 };
+
+/** Planner output (agents/planner.md). Times and IDs are checked and assigned by the runner, not trusted blindly. */
+export const PlannerOut = z.object({
+  week_start: z.string(),
+  mix_notes: z.string().default(''),
+  posts: z.array(z.object({
+    platform: z.enum(['linkedin', 'instagram', 'facebook', 'tiktok']),
+    publish_at: z.string(),
+    pillar: z.enum(['educate', 'prove', 'show', 'engage', 'promote']),
+    segment: z.enum(['A', 'B', 'C', 'D']),
+    format: z.enum(['text', 'single_image', 'image', 'carousel', 'document', 'poll', 'reel', 'short_video', 'story']),
+    topic: z.string().trim().min(1),
+    angle: z.string().default(''),
+    cta: z.string().default(''),
+  })).min(1),
+  needs_human: z.boolean().default(false),
+  needs_human_reason: z.string().default(''),
+});
 
 /** Short fingerprint of the prompt files, stored on each post so results can be traced to a prompt version. */
 export function promptVersion(): string {
@@ -34,6 +53,7 @@ export const RenderSpec = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('image'), headline: str, sub: z.string().optional(), tag: z.string().optional(), image_prompt: z.string().optional() }),
   z.object({ kind: z.literal('carousel'), slides: z.array(z.object({
     kind: z.enum(['title', 'point', 'cta']), heading: str, body: z.string().optional(), number: z.number().int().optional(), button: z.string().optional(),
+    image_prompt: z.string().optional(),
   })).min(2).max(10) }),
   z.object({ kind: z.literal('story'), headline: str, sub: z.string().optional(), tag: z.string().optional(), button: z.string().optional(), image_prompt: z.string().optional() }),
   z.object({ kind: z.literal('reel'), scenes: z.array(scene).min(3).max(8) }),

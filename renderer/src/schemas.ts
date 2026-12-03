@@ -29,6 +29,8 @@ export const CarouselSlide = z.object({
   number: z.number().int().min(1).max(20).optional(),
   icon: z.string().max(8).optional(),
   button: text(60).optional(),
+  /** Optional photo behind a title or cta slide (people make carousels feel less like a slideshow). */
+  image: ImageSource.optional(),
 });
 export const CarouselRequest = z.object({
   postId,
