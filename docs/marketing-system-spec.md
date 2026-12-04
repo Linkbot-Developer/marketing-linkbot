@@ -298,6 +298,13 @@ Build one phase at a time, each working end to end. At the end of each: how to t
   - Daily generation moved to the server (n8n W2 on, PC task off).
 - **2 Dec 2026:**
   - **W1 Plan week built** (`runner/src/plan.ts`, renderer `POST /jobs/plan`, n8n W1 on Mondays): keeps a bank of the next 3 posting weeks planned, skips `blackout_dates`, and its plan is checked by code before rows are created. Weeks 2 and 3 of 2027 (11–24 Jan) planned.
+- **4 Dec 2026:**
+  - **Meta connected:** the test Page "Linkbot Test" and Instagram `linkbot_sg`, with a never-expiring Page token from a system user.
+  - **W8 Publish built:** `runner/src/publish.ts` and `meta.ts`, renderer `POST /jobs/publish`, n8n W8 every 10 minutes.
+    - Publishing runs on the server, like W1 and W2, so the Meta token stays in the server `.env`.
+    - Approved posts stay `approved` until published; there's no separate W6 step.
+    - Instagram images use hidden Page photos as their public link, instead of the renderer `/media` endpoint. Reels use Instagram's direct upload.
+    - New Settings rows: `publish_platforms`, `publish_grace_hours`, `ai_label_text`.
   - Year-end break: no posts from 7 Dec 2026 to 3 Jan 2027; the week-49 batch moved to 4–9 Jan 2027.
   - Generation now works up to 28 days ahead, so the bank is written and sent for approval early.
   - W4 sends approval cards one at a time (Lark limits messages per group).

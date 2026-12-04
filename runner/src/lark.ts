@@ -85,6 +85,19 @@ export async function uploadAttachment(name: string, data: Buffer, mime: string)
   return body.data.file_token;
 }
 
+/** Download a Base attachment (e.g. a `preview` file) by its file_token. */
+export async function downloadAttachment(fileToken: string): Promise<Buffer> {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`${DOMAIN}/drive/v1/medias/${fileToken}/download`, {
+      headers: { Authorization: `Bearer ${await tenantToken()}` },
+      signal: AbortSignal.timeout(180_000),
+    }).catch((e) => new Response(String((e as Error).message), { status: 599 }));
+    if (res.ok) return Buffer.from(await res.arrayBuffer());
+    if (attempt === 3) throw new Error(`Lark download ${fileToken}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    await new Promise((r) => setTimeout(r, 1500 * attempt));
+  }
+}
+
 /** Settings table → { setting: parsedValue } (JSON values parsed when possible). */
 export async function readSettings(): Promise<Record<string, any>> {
   const rows = await searchRecords(required('LARK_TABLE_SETTINGS_ID'));
