@@ -1,5 +1,5 @@
 // W8 - Publish. Started by n8n (renderer POST /jobs/publish) when an approved post is due.
-//   npm run publish                    → publish every approved post whose time has come (Facebook and Instagram)
+//   npm run publish                    → publish every approved post whose time has come (Facebook, Instagram, TikTok)
 //   npm run publish -- --dry           → only list what would be published
 //   npm run publish -- --test W49-IG-01 → publish that post's media NOW to the (test) accounts, write nothing back.
 //                                         If the post isn't approved, its caption is replaced by a "test post" line.
@@ -13,6 +13,7 @@
 import { downloadAttachment, readSettings, searchRecords, sendAlert, updateRecord, type BaseRecord } from './lark.js';
 import { required } from './env.js';
 import * as meta from './meta.js';
+import * as tiktok from './tiktok.js';
 
 const args = process.argv.slice(2);
 const dry = args.includes('--dry');
@@ -23,18 +24,18 @@ const MAX_TRIES = 3;
 const table = required('LARK_TABLE_CONTENT_ID');
 const settings = await readSettings();
 const platforms: string[] = Array.isArray(settings.publish_platforms) ? settings.publish_platforms : ['facebook', 'instagram'];
+// TikTok options (Settings tiktok): mode direct|draft, privacy (SELF_ONLY until the app is audited), ai_label = TikTok's own AI-generated switch.
+const tt = { mode: 'direct', privacy: 'SELF_ONLY', ai_label: true, ...(typeof settings.tiktok === 'object' && settings.tiktok ? settings.tiktok : {}) };
 const graceMs = Number(settings.publish_grace_hours ?? 6) * 3600e3;
-const aiLabel = typeof settings.ai_label_text === 'string' ? settings.ai_label_text : 'Visuals created with the help of AI.';
 const sgt = (ms: number) => new Date(ms).toLocaleString('en-GB', { timeZone: 'Asia/Singapore', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const str = (v: unknown) => (v == null ? '' : String(v)).trim();
 
-/** The caption as it goes out: approved copy, the link (Facebook only: links aren't clickable on Instagram), the AI label, then hashtags. */
+/** The caption as it goes out: approved copy, the link (Facebook only: links aren't clickable on Instagram), then hashtags. No AI note is ever added to the caption (decided 4 Dec 2026). */
 export function composeCaption(f: Record<string, any>, platform: string): string {
   const caption = str(f.caption);
   const parts = [caption];
   const link = str(f.cta_link);
   if (platform === 'facebook' && link && !caption.includes(link)) parts.push(link);
-  if (f.ai_generated && aiLabel) parts.push(aiLabel);
   const tags = str(f.hashtags);
   if (tags && !tags.split(/\s+/).every((t) => caption.includes(t))) parts.push(tags);
   return parts.filter(Boolean).join('\n\n');
@@ -65,6 +66,10 @@ async function publishOne(f: Record<string, any>, caption: string): Promise<meta
     if (format === 'image') return meta.instagramImage(caption, await m.image());
     if (format === 'carousel') return meta.instagramCarousel(caption, await m.images());
     if (format === 'reel' || format === 'short_video') return meta.instagramReel(caption, await m.video());
+  }
+  if (platform === 'tiktok' && (format === 'short_video' || format === 'reel')) {
+    const video = await m.video();
+    return tt.mode === 'draft' ? tiktok.uploadDraft(video) : tiktok.postVideo(caption, video, { privacy: String(tt.privacy), aigc: tt.ai_label !== false });
   }
   throw new Error(`Publishing a ${platform} ${format} isn't supported yet. Post it by hand.`);
 }
@@ -114,7 +119,7 @@ for (const rec of due) {
     const r = await publishOne(f, composeCaption(f, platform));
     await updateRecord(table, rec.id, { status: 'published', platform_post_id: r.id, published_at: Date.now(), error: '' });
     console.log(`  ✓ ${label}: ${r.url}`);
-    await sendAlert(`✅ ${postId} is live on ${platform === 'facebook' ? 'Facebook' : 'Instagram'}: ${r.url}`);
+    await sendAlert(`✅ ${postId} is live on ${({ facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' } as Record<string, string>)[platform] ?? platform}: ${r.url}`);
   } catch (e) {
     failures++;
     const msg = (e as Error).message.slice(0, 900);
@@ -123,7 +128,7 @@ for (const rec of due) {
     await updateRecord(table, rec.id, last ? { status: 'failed', error: `Publish failed after ${MAX_TRIES} tries: ${msg}` } : { error: `Publish failed (try ${tries}/${MAX_TRIES}): ${msg}` });
     await sendAlert(last
       ? `❌ ${postId} could not be published on ${platform} after ${MAX_TRIES} tries, so it's marked failed. ${msg}`
-      : `⚠️ ${postId} could not be published on ${platform} (try ${tries}/${MAX_TRIES}); it will be retried in about 10 minutes. ${msg}`);
+      : `⚠️ ${postId} could not be published on ${platform} (try ${tries}/${MAX_TRIES}); it will be retried in about 15 minutes. ${msg}`);
   }
 }
 process.exit(failures && failures === due.length ? 1 : 0);

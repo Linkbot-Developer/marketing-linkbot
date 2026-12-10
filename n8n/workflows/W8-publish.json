@@ -2,8 +2,8 @@
   "name": "[Marketing] W8 - Publish",
   "nodes": [
     {
-      "id": "01-every-10-minutes",
-      "name": "Every 10 minutes",
+      "id": "01-every-15-minutes",
+      "name": "Every 15 minutes",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -15,7 +15,7 @@
           "interval": [
             {
               "field": "minutes",
-              "minutesInterval": 10
+              "minutesInterval": 15
             }
           ]
         }
@@ -162,7 +162,7 @@
     }
   ],
   "connections": {
-    "Every 10 minutes": {
+    "Every 15 minutes": {
       "main": [
         [
           {

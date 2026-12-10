@@ -20,14 +20,14 @@ const current: Partial<Record<JobKind, Job>> = {};
 const RUNNER_DIR = path.join(REPO_DIR, 'runner');
 const tsx = path.join(RUNNER_DIR, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
-function command(kind: JobKind) {
-  if (kind === 'plan' || kind === 'publish') return spawn(process.execPath, [tsx, `src/${kind}.ts`], { cwd: RUNNER_DIR, env: process.env });
+function command(kind: JobKind, extra: string[] = []) {
+  if (kind === 'plan' || kind === 'publish') return spawn(process.execPath, [tsx, `src/${kind}.ts`, ...extra], { cwd: RUNNER_DIR, env: process.env });
   return process.platform === 'win32'
     ? spawn(process.execPath, [tsx, 'src/cli.ts', '--daily'], { cwd: RUNNER_DIR, env: process.env })
     : spawn('bash', [path.join(REPO_DIR, 'deploy', 'run-daily.sh')], { cwd: REPO_DIR, env: { ...process.env, FORCE: '1' } });
 }
 
-export function startJob(kind: JobKind): { started: boolean; job: Job } {
+export function startJob(kind: JobKind, extra: string[] = []): { started: boolean; job: Job } {
   const running = current[kind];
   if (running?.status === 'running') return { started: false, job: running };
   const job: Job = { id: randomUUID(), kind, status: 'running', exitCode: null, startedAt: new Date().toISOString(), log: [] };
@@ -39,7 +39,7 @@ export function startJob(kind: JobKind): { started: boolean; job: Job } {
   const file = createWriteStream(path.join(logDir, 'runner.log'), { flags: 'a' });
   file.write(`=== ${job.startedAt} ${kind} started by n8n (job ${job.id})\n`);
 
-  const child = command(kind);
+  const child = command(kind, extra);
   const capture = (chunk: Buffer) => {
     file.write(chunk);
     job.log.push(...chunk.toString('utf8').split(/\r?\n/).filter(Boolean));
