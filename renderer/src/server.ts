@@ -17,6 +17,7 @@ import { renderImage } from './render/image.js';
 import { renderReel } from './render/reel.js';
 import { renderStory } from './render/story.js';
 import { jobView, startJob } from './jobs.js';
+import * as tiktok from './tiktok-connect.js';
 
 const VERSION = '0.1.0';
 const MAX_BODY = 30 * 1024 * 1024; // allows a few base64 images
@@ -78,12 +79,21 @@ const server = createServer(async (req, res) => {
   const started = Date.now();
   try {
     if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true, version: VERSION });
+    // TikTok connect pages: public, but a connection can only start from a one-time invite (tiktok-connect.ts).
+    if (req.method === 'GET' && url.pathname === '/oauth/tiktok') return tiktok.connectPage(res, url.searchParams.get('invite'));
+    if (req.method === 'GET' && url.pathname === '/oauth/tiktok/callback') return await tiktok.callback(res, url.searchParams);
     if (!authorised(req)) return send(res, 401, { error: 'Unauthorised' });
+    if (req.method === 'POST' && url.pathname === '/oauth/tiktok/invite') return send(res, 200, tiktok.createInvite());
+    if (req.method === 'GET' && url.pathname === '/oauth/tiktok/status') return send(res, 200, tiktok.status());
 
-    // Today's content generation, started by n8n (W2). It runs in the background; the reply comes at once.
-    const jobKind = ({ '/jobs/daily': 'daily', '/jobs/plan': 'plan', '/jobs/publish': 'publish' } as const)[url.pathname as '/jobs/daily'];
+    // Background jobs started by n8n: W2 generation, W1 planning, W8 publishing. The reply comes at once.
+    // /jobs/publish?test=<post_id> publishes that one post now and writes nothing back (runner publish.ts --test).
+    const jobKinds = { '/jobs/daily': 'daily', '/jobs/plan': 'plan', '/jobs/publish': 'publish' } as const;
+    const jobKind = jobKinds[url.pathname as keyof typeof jobKinds] as (typeof jobKinds)[keyof typeof jobKinds] | undefined;
     if (req.method === 'POST' && jobKind) {
-      const { started, job } = startJob(jobKind);
+      const test = url.searchParams.get('test');
+      if (test && (jobKind !== 'publish' || !/^[A-Z0-9-]{3,40}$/.test(test))) return send(res, 400, { error: 'Bad test post id' });
+      const { started, job } = startJob(jobKind, test ? ['--test', test] : []);
       console.log(`${url.pathname} ${started ? 'started' : 'already running'} ${job.id}`);
       return send(res, started ? 202 : 409, { jobId: job.id, status: job.status, startedAt: job.startedAt });
     }

@@ -38,10 +38,10 @@ Generation then picks planned posts up to `ai_quota.generate_days_ahead` days ah
 After each post is ready, the runner calls n8n W4 so the approval card goes out at once. Failed posts, a crash, or running out of quota with posts close to their deadline are reported in the Marketing Alerts group. Posts already past their approval deadline are left alone, because n8n W7 skips them.
 
 ## Publishing (W8): Facebook and Instagram
-`npm run publish` posts every **approved** post whose `scheduled_at` has come, on the platforms in Settings `publish_platforms` (now Facebook and Instagram), through the Meta Graph API (`src/meta.ts`). n8n W8 checks every 10 minutes and, when something is due, starts it through the server's `POST /jobs/publish`.
+`npm run publish` posts every **approved** post whose `scheduled_at` has come, on the platforms in Settings `publish_platforms` (now Facebook and Instagram), through the Meta Graph API (`src/meta.ts`). n8n W8 checks every 15 minutes and, when something is due, starts it through the server's `POST /jobs/publish`.
 - The media are the post's `preview` attachments. Facebook: text, photo, multi-photo post (for carousels) and video. Instagram: image, carousel and Reel.
 - Instagram downloads images from a public link. So each image is first uploaded to the Page as a **hidden, unpublished photo**, Instagram is given that photo's link, and the hidden photo is deleted afterwards. Reels are uploaded straight to Instagram.
-- The caption is the approved caption, plus the `cta_link` on Facebook (links aren't clickable in Instagram captions), the `ai_label_text` line when `ai_generated`, then the hashtags.
+- The caption is the approved caption, plus the `cta_link` on Facebook (links aren't clickable in Instagram captions), then the hashtags. No AI note is added to captions on any platform.
 - It saves `platform_post_id`, `published_at` and `status = published`, and posts the link to the alerts group. A failure is retried on the next runs (3 tries in all), then the post is marked `failed`. A post more than `publish_grace_hours` (6) late is skipped, never posted late. `pause_publishing` stops everything.
 - `--dry` lists what's due. `--test <post_id>` publishes that post's media now and writes nothing back. An unapproved post goes out with a "test post" caption instead of its copy.
 - It needs `META_PAGE_ACCESS_TOKEN`, `META_PAGE_ID` and `META_IG_USER_ID` in `.env` (see `docs/platform-setup.md`).

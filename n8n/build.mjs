@@ -129,6 +129,17 @@ w4.connections = {
   'Runner: post ready': { main: [[{ node: 'Lark token', type: 'main', index: 0 }]] },
   'Every hour (backup)': { main: [[{ node: 'Lark token', type: 'main', index: 0 }]] },
 };
+// Public Terms of Service page (required by the TikTok developer app): GET https://flow.linkbot.sg/webhook/terms.
+// Lives in W4 on purpose (no extra workflow); it's a separate branch and doesn't touch the approval cards.
+// The text is n8n/pages/terms.html; re-run build.mjs after editing it.
+w4.nodes.push(
+  { name: 'Terms page requested', type: 'n8n-nodes-base.webhook', typeVersion: 2, position: [0, 700], webhookId: 'linkbot-terms-page',
+    parameters: { httpMethod: 'GET', path: 'terms', responseMode: 'responseNode', options: {} } },
+  { name: 'Send the Terms page', type: 'n8n-nodes-base.respondToWebhook', typeVersion: 1.1, position: [220, 700],
+    parameters: { respondWith: 'text', responseBody: readFileSync(path.join(here, 'pages', 'terms.html'), 'utf8'),
+      options: { responseCode: 200, responseHeaders: { entries: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }] } } } },
+);
+w4.connections['Terms page requested'] = { main: [[{ node: 'Send the Terms page', type: 'main', index: 0 }]] };
 
 // ---------- W5 - Handle approval ----------
 const DECIDE_JS = `${SETTINGS_JS}
@@ -250,14 +261,14 @@ throw new Error('The server did not start weekly planning (HTTP ' + r.statusCode
 w1.connections = chain(...w1.nodes.map((n) => n.name));
 
 // ---------- W8 - Publish ----------
-// Every 10 minutes: looks in Lark Base for approved posts whose time has come on a connected platform
+// Every 15 minutes (about 2,900 n8n executions a month): looks in Lark Base for approved posts whose time has come on a connected platform
 // (Settings publish_platforms, default Facebook and Instagram). Only if there is one, and pause_publishing is off,
 // it asks the server to publish (renderer POST /jobs/publish → runner src/publish.ts), which posts through the
 // Meta Graph API, writes platform_post_id / published_at / status, and tells the alerts group. Failures reach W11.
 const w8 = {
   name: '[Marketing] W8 - Publish',
   nodes: [
-    { name: 'Every 10 minutes', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: pos(0), parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 10 }] } } },
+    { name: 'Every 15 minutes', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: pos(0), parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 15 }] } } },
     larkToken(220),
     readSettings(440),
     http('Find approved posts', 660, {

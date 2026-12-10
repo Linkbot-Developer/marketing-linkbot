@@ -57,14 +57,15 @@ META_IG_USER_ID=            # Claude can fill this in
 ## 2. LinkedIn
 
 ### Before you start
-1. A **LinkedIn Page** for testing (Company Page) where your profile is a **Super admin**.
+1. A **LinkedIn Page** for testing (Company Page) where your profile is a **Super admin**. To create one: linkedin.com → **For Business** (grid icon, top right) → **Create a Company Page** → **Company**. Name it "Linkbot Test", with industry **IT Services and IT Consulting**, size **2–10**, type **Privately held**, and the logo `brand/01_Logos/PNG/Linkbot_App_Icon_1024.png`. Tick the confirmation box, then **Create page**.
+2. LinkedIn reviews the **Page the app is linked to** when it decides on Community Management API access, and a page called "Test" may be refused. So link the app to the **real Linkbot Company Page** (linking posts nothing), and test posting on the test Page. Both Pages need you as Super admin.
 
 ### Create the app
 1. Go to **linkedin.com/developers** → **Create app**.
 2. App name, for example "Linkbot Marketing". **LinkedIn Page:** select the test Page. Upload the logo and accept the terms.
 3. **Verify the app with the Page:** Settings → Verify → send the link to a Page admin (you), and approve it.
 4. **Products tab:**
-   - **Share on LinkedIn** (instant): posting as your **personal profile** (`w_member_social`). It's useful for a first test.
+   - LinkedIn requires the **Community Management API to be the only product on its app**. So don't add "Share on LinkedIn" or "Sign In with LinkedIn" to this app. If you want a quick personal-profile test, make a second app for that.
    - **Community Management API** (request access): posting **as the company Page**, plus Page analytics (`w_organization_social`, `r_organization_social`, `rw_organization_admin`). Fill in the form: use case "posting approved marketing content and reading Page analytics for our own Page". **Apply now**, because it can take days to weeks.
 5. **Auth tab:**
    - Note the **Client ID** and **Client Secret**.
@@ -93,13 +94,21 @@ Access tokens last about 60 days and refresh tokens about a year. W12 renews the
 2. Fill in the app details: name, icon, category, description, platform **Web**, website `https://linkbot.sg`, and the Terms and Privacy URLs.
 3. **Add products:** **Login Kit** and **Content Posting API**. In the Content Posting API settings, turn on **Direct Post**.
 4. **Scopes:** `user.info.basic`, `video.upload`, `video.publish`.
-5. **Redirect URI:** the one Claude gives you (an n8n link on `flow.linkbot.sg`).
+5. **Redirect URI:** `https://renderer.linkbot.sg/oauth/tiktok/callback` (our server; TikTok publishing runs there, like Meta's).
 6. Use **Sandbox** to test with your test account (add it as a target user), then **submit for review/audit**.
 7. Note the **Client key** and **Client secret**.
+
+### Connect the account (once, after the server has the TikTok code)
+1. `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET` must be in the **server** `.env` too (`/srv/marketing-linkbot/.env`), then `pm2 reload all`.
+2. Claude creates a one-time link (`POST /oauth/tiktok/invite`, valid 30 minutes). Open it, click **Continue with TikTok**, and log in as the test account. The page then shows the connected account.
+3. The tokens are saved on the server in `data/tiktok-auth.json` (never shown), and the publisher renews them by itself.
+4. Test post: `POST /jobs/publish?test=<TikTok post_id>`. Then add `"tiktok"` to Settings `publish_platforms` for automatic posting. Settings `tiktok` sets the mode (`direct` or `draft`), the privacy (`SELF_ONLY` until audited) and TikTok's AI label switch.
+5. Screen-record steps 2–4 for the App review demo video.
 
 ### Limits until the audit passes
 - Posts are **private (only the account owner can see them)**, and only a few accounts can use the app. Perfect for testing; not for real posting.
 - Every AI video must be posted with TikTok's **AI-generated content** flag on.
+- The audit checks TikTok's posting rules, which are written for apps where a person posts by hand: for example, showing the account name and letting the person choose who can see the post. A fully automatic poster may not pass. The fallback is **upload to drafts** (`video.upload`): the system sends the approved video to the TikTok app's inbox, and someone taps **Post**.
 
 ### Put into `.env`
 ```
