@@ -4,6 +4,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { processPost } from './pipeline.js';
+import { failureAlert } from './alerts.js';
 import { AiUnavailableError, callStats, fallback, fallbackCallsLeft, quota, QuotaExhaustedError, remainingCallsToday, usageToday } from './ai.js';
 import { readSettings, searchRecords, sendAlert, updateRecord } from './lark.js';
 import { REPO_DIR, env, required } from './env.js';
@@ -41,7 +42,12 @@ const planDaysAhead = Number(settings.plan_days_ahead ?? 7);
 
 // --- Which posts? -----------------------------------------------------------
 // `planned` posts, plus `rejected` ones (rewritten with the approver's feedback) while attempts remain.
-// When posts are named explicitly, `failed` ones can be retried too.
+// `failed` ones are retried by the next daily runs, up to MAX_RUNS runs in all and only while they can still be approved.
+// A post that failed while PUBLISHING (publish.ts) was already approved, so it is never rewritten here.
+// When posts are named explicitly, `failed` ones are always retried.
+const MAX_RUNS = 3;
+const canRetry = (f: Record<string, any>, attempts = Number(f.attempts ?? 0)) =>
+  attempts < maxAttempts * MAX_RUNS && !f.platform_post_id && !/^Publish failed/.test(String(f.error ?? ''));
 let records = await searchRecords(required('LARK_TABLE_CONTENT_ID'));
 // A post left at `generating` means an earlier run was interrupted (restart, PC off). Only one daily run
 // happens at a time, so in daily mode put those back in the queue.
@@ -55,7 +61,7 @@ if (daily && !dry) {
 }
 records = records.filter((r) => r.fields.status === 'planned'
   || (r.fields.status === 'rejected' && Number(r.fields.attempts ?? 0) < maxAttempts * 2)
-  || (posts.length && r.fields.status === 'failed'));
+  || (r.fields.status === 'failed' && (posts.length || (daily && canRetry(r.fields)))));
 if (posts.length) records = records.filter((r) => posts.includes(String(r.fields.post_id)));
 if (daily) records = records.filter((r) => !r.fields.scheduled_at || Number(r.fields.scheduled_at) <= Date.now() + daysAhead * DAY);
 // Past its approval deadline: n8n W7 skips it, so don't spend AI quota on it.
@@ -118,11 +124,17 @@ try {
     const id = String(rec.fields.post_id);
     log(`\n▶ ${id} (${rec.fields.platform} · ${rec.fields.format} · ${rec.fields.pillar})`);
     const t = Date.now();
+    const reasons: string[] = [];
     try {
-      const status = await processPost(rec, { dry, maxAttempts, log });
+      const status = await processPost(rec, { dry, maxAttempts, log, reasons });
       summary.push(`${status === 'pending_approval' ? '✅' : '❌'} ${id}: ${status} (${((Date.now() - t) / 1000).toFixed(0)}s)`);
       if (status === 'pending_approval') await cardNow();
-      else problems.push(`${id} failed after ${maxAttempts} attempts. See its "error" field in Lark Base.`);
+      else {
+        const again = canRetry({ ...rec.fields, error: '' }, Number(rec.fields.attempts ?? 0) + maxAttempts);
+        const text = failureAlert(rec.fields, reasons, again);
+        log(text);
+        if (!dry) await sendAlert(text);
+      }
     } catch (e) {
       if (e instanceof QuotaExhaustedError) {
         summary.push(`⏸ ${id}: left as it was (${e instanceof AiUnavailableError ? 'AI provider overloaded' : 'AI quota used up'})`, `⏸ Stopped: ${e.message}`);

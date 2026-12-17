@@ -5,12 +5,14 @@ import path from 'node:path';
 import { CopywriterOut, BrandCheckOut, VisualQcOut, prompts, promptVersion, type RenderSpec } from './agents.js';
 import { generateJson, QuotaExhaustedError, type AiImage } from './ai.js';
 import { env, required, RUNNER_DIR } from './env.js';
-import { updateRecord, uploadAttachment, type BaseRecord } from './lark.js';
+import { addFailureHistory, updateRecord, uploadAttachment, type BaseRecord } from './lark.js';
+import { fetchFrom, postJson } from './net.js';
 
 const RENDERER = (env.RENDERER_URL ?? 'http://localhost:8787').replace(/\/$/, '');
 const rHeaders: Record<string, string> = { 'Content-Type': 'application/json', ...(env.RENDERER_API_KEY ? { Authorization: `Bearer ${env.RENDERER_API_KEY}` } : {}) };
 
-export interface RunOptions { dry: boolean; maxAttempts: number; log: (msg: string) => void }
+/** `reasons` is filled with one plain-language line per failed try, for the alert and Lark Base. */
+export interface RunOptions { dry: boolean; maxAttempts: number; log: (msg: string) => void; reasons?: string[] }
 interface RenderedFile { name: string; mime: string; data: Buffer }
 
 const iso = (ms?: number) => (ms ? new Date(ms).toISOString() : undefined);
@@ -43,6 +45,7 @@ function textsOf(copy: { hook: string; caption: string; render: RenderSpec }): s
   return parts.filter(Boolean);
 }
 const RENDER_TRIES = 3;
+const RENDER_TIMEOUT_MS = 20 * 60_000; // videos are slow on the 1 vCPU server
 
 /** Add the visual QC's fixes to every AI image brief in the spec (layout-only issues need a rewrite instead). */
 function withImageFixes(spec: RenderSpec, fixes: string): RenderSpec {
@@ -112,12 +115,11 @@ function toRenderRequest(postId: string, spec: RenderSpec): { endpoint: string; 
 async function render(postId: string, spec: RenderSpec): Promise<RenderedFile[]> {
   const req = toRenderRequest(postId, spec);
   if (!req) return [];
-  const res = await fetch(`${RENDERER}${req.endpoint}`, { method: 'POST', headers: rHeaders, body: JSON.stringify(req.body), signal: AbortSignal.timeout(600_000) });
-  const json = (await res.json()) as any;
-  if (!res.ok) throw new Error(`Renderer ${res.status}: ${json.error}${json.issues ? ' ' + JSON.stringify(json.issues).slice(0, 300) : ''}`);
+  const { status, json } = await postJson(`Renderer ${req.endpoint}`, `${RENDERER}${req.endpoint}`, req.body, rHeaders, RENDER_TIMEOUT_MS);
+  if (status < 200 || status > 299) throw new Error(`Renderer ${status}: ${json.error}${json.issues ? ' ' + JSON.stringify(json.issues).slice(0, 300) : ''}`);
   const files: RenderedFile[] = [];
   for (const f of json.files) {
-    const r = await fetch(`${RENDERER}${f.url}`, { headers: rHeaders });
+    const r = await fetchFrom('Renderer file download', `${RENDERER}${f.url}`, { headers: rHeaders });
     files.push({ name: f.name, mime: f.mime, data: Buffer.from(await r.arrayBuffer()) });
   }
   return files;
@@ -138,11 +140,32 @@ export function sentenceCase(text: string): string {
     return out;
   });
 }
+/** "instantly" → "automatically", "instant" → "automatic" (brand rule), instead of failing the post over one word. */
+export function replaceInstant(text: string): string {
+  const like = (found: string, word: string) => (/^[A-Z]/.test(found) ? word.charAt(0).toUpperCase() + word.slice(1) : word);
+  return text
+    .replace(/\bin an instant\b/gi, (m) => like(m, 'automatically'))
+    .replace(/\binstantly\b/gi, (m) => like(m, 'automatically'))
+    .replace(/\binstant\b(?!\s+messag)/gi, (m) => like(m, 'automatic'))
+    .replace(/\b(automatically)(?:,?\s+and\s+|,\s*|\s+)automatically\b/gi, '$1');
+}
+/** Apply it to every text a reader sees; image prompts and the spec's own keywords stay as they are. */
+function fixWording(v: any, key = ''): any {
+  if (typeof v === 'string') return ['image_prompt', 'kind', 'type', 'motion'].includes(key) ? v : replaceInstant(v);
+  if (Array.isArray(v)) return v.map((x) => fixWording(x, key));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fixWording(x, k)]));
+  return v;
+}
+
 /**
- * Deterministic tidy-up of the Copywriter's output, whichever AI wrote it: sentence-case headings (brand rule)
- * and plain URLs instead of Markdown links (social platforms show the brackets).
+ * Deterministic tidy-up of the Copywriter's output, whichever AI wrote it: sentence-case headings (brand rule),
+ * plain URLs instead of Markdown links (social platforms show the brackets), and no "instant/instantly".
  */
-export function tidyCopy(copy: { caption: string; render: any }) {
+export function tidyCopy(copy: { hook?: string; caption: string; render: any; poll?: any }) {
+  if (copy.hook) copy.hook = replaceInstant(copy.hook);
+  copy.caption = replaceInstant(copy.caption);
+  copy.render = fixWording(copy.render);
+  if (copy.poll) copy.poll = fixWording(copy.poll);
   copy.caption = copy.caption.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_m, text, url) => (text === url || /^https?:/.test(text) ? url : `${text} ${url}`));
   const r = copy.render ?? {};
   if (typeof r.headline === 'string') r.headline = sentenceCase(r.headline);
@@ -162,11 +185,19 @@ export async function processPost(rec: BaseRecord, opts: RunOptions): Promise<'p
   if (!opts.dry) await updateRecord(table, rec.id, { status: 'generating', error: '' });
 
   // A rejected post is rewritten with the approver's comments (set by the Lark approval card, n8n W5).
-  const wasRejected = f.status === 'rejected';
-  let feedback = wasRejected
+  // That still applies when the rewrite failed and is being retried. Any other retry starts from what went wrong last time.
+  const wasRejected = f.status === 'rejected' || (f.status === 'failed' && !!f.rejection_reason);
+  // (only our own checks: telling the writer about a network or renderer error wouldn't help).
+  const lastFailure = f.status === 'failed'
+    ? String(f.error ?? '').split('\n').filter((l) => /^(Try \d+: )?(Wording|Brand check|Image check|Banned wording|Visual QC)/.test(l)).join('\n') : '';
+  let feedback = lastFailure && !wasRejected ? `An earlier version failed our checks. Avoid this: ${lastFailure}` : wasRejected
     ? `The approver rejected the previous version. Apply this feedback fully: ${f.rejection_reason || 'No reason given: write a clearly different version (new hook and new visual).'}`
     : '';
-  let lastError = '';
+  const reasons = opts.reasons ?? [];
+  const failedTry = (attempt: number, why: string) => {
+    const text = why.replace(/\s+/g, ' ').replace(/\.\./g, '.').trim();
+    reasons.push(`Try ${attempt}: ${text.length > 450 ? `${text.slice(0, 447)}…` : text}`);
+  };
   for (let attempt = 1; attempt <= opts.maxAttempts; attempt++) {
     opts.log(`  attempt ${attempt}/${opts.maxAttempts}: writing…`);
     try {
@@ -183,7 +214,7 @@ export async function processPost(rec: BaseRecord, opts: RunOptions): Promise<'p
       const banned = bannedPhrases(textsOf(copy.data));
       if (banned.length) {
         feedback = `Banned wording found, rewrite without it: ${banned.join('; ')}`;
-        lastError = feedback;
+        failedTry(attempt, `Wording: used ${banned.join('; ')}`);
         opts.log(`  ✗ ${feedback.slice(0, 220)}`);
         continue;
       }
@@ -197,7 +228,7 @@ export async function processPost(rec: BaseRecord, opts: RunOptions): Promise<'p
       const fails = check.data.checks.filter((c) => c.status === 'fail');
       if (check.data.result === 'fail' || fails.length) {
         feedback = `Brand check failed: ${fails.map((c) => `#${c.n} "${c.evidence ?? ''}" → ${c.fix ?? ''}`).join('; ') || check.data.summary}`;
-        lastError = feedback;
+        failedTry(attempt, `Brand check: ${fails.map((c) => [c.evidence && `"${c.evidence}"`, c.fix].filter(Boolean).join(' → ')).filter(Boolean).join('; ') || check.data.summary}`);
         opts.log(`  ✗ ${feedback.slice(0, 220)}`);
         continue;
       }
@@ -208,6 +239,7 @@ export async function processPost(rec: BaseRecord, opts: RunOptions): Promise<'p
       let files: RenderedFile[] = [];
       let qcSummary = 'no media';
       let qcPassed = false;
+      let qcProblems = '';
       for (let r = 1; r <= RENDER_TRIES; r++) {
         opts.log(`  attempt ${attempt}.${r}: rendering ${spec.kind}…`);
         files = await render(postId, spec);
@@ -223,10 +255,11 @@ export async function processPost(rec: BaseRecord, opts: RunOptions): Promise<'p
         if (qc.data.result === 'pass') { qcPassed = true; break; }
         const fixes = qc.data.issues.map((i) => i.fix || i.problem).join(' ');
         feedback = `Visual QC failed: ${qc.data.issues.map((i) => `${i.problem} → ${i.fix ?? ''}`).join('; ')}. Adjust the image_prompt(s) or layout text accordingly.`;
-        lastError = feedback;
+        qcProblems = qc.data.issues.map((i) => i.problem).join('; ') || qc.data.summary;
         opts.log(`  ✗ ${feedback.slice(0, 220)}`);
         spec = withImageFixes(spec, fixes);
       }
+      if (!qcPassed) failedTry(attempt, `Image check (${RENDER_TRIES} versions made, last one): ${qcProblems}`);
       if (!qcPassed) continue; // rewrite the post with the QC feedback
 
       // 5. Passed: save locally and write back for approval
@@ -275,17 +308,19 @@ export async function processPost(rec: BaseRecord, opts: RunOptions): Promise<'p
       return 'pending_approval';
     } catch (e) {
       if (e instanceof QuotaExhaustedError) {
-        // Not the post's fault: put it back in the queue untouched and stop the batch.
-        if (!opts.dry) await updateRecord(table, rec.id, { status: wasRejected ? 'rejected' : 'planned', error: '' });
+        // Not the post's fault: put it back in the queue as it was and stop the batch.
+        if (!opts.dry) await updateRecord(table, rec.id, { status: f.status, error: f.error ?? '' });
         throw e;
       }
-      lastError = (e as Error).message;
-      opts.log(`  ✗ error: ${lastError.slice(0, 300)}`);
+      const message = (e as Error).message;
+      failedTry(attempt, `Technical error: ${message}`);
+      opts.log(`  ✗ error: ${message.slice(0, 300)}`);
     }
   }
 
   if (!opts.dry) {
-    await updateRecord(table, rec.id, { status: 'failed', attempts: attemptsBefore + opts.maxAttempts, error: lastError.slice(0, 2000) });
+    await updateRecord(table, rec.id, { status: 'failed', attempts: attemptsBefore + opts.maxAttempts, error: reasons.join('\n') });
+    await addFailureHistory(table, rec, reasons.join('\n')); // `error` is cleared on the next try; this stays
   }
   return 'failed';
 }

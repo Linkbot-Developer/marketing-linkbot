@@ -1,12 +1,13 @@
 // Minimal Lark Base client using the app's own identity (tenant_access_token), as n8n will.
 import { env, required } from './env.js';
+import { fetchFrom } from './net.js';
 
 const DOMAIN = `${env.LARK_DOMAIN ?? 'https://open.larksuite.com'}/open-apis`;
 let token: { value: string; expires: number } | null = null;
 
 async function tenantToken(): Promise<string> {
   if (token && Date.now() < token.expires - 60_000) return token.value;
-  const res = await fetch(`${DOMAIN}/auth/v3/tenant_access_token/internal`, {
+  const res = await fetchFrom('Lark sign-in', `${DOMAIN}/auth/v3/tenant_access_token/internal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ app_id: required('LARK_APP_ID'), app_secret: required('LARK_APP_SECRET') }),
@@ -74,7 +75,7 @@ export async function uploadAttachment(name: string, data: Buffer, mime: string)
   form.append('parent_node', app());
   form.append('size', String(data.length));
   form.append('file', new Blob([new Uint8Array(data)], { type: mime }), name);
-  const res = await fetch(`${DOMAIN}/drive/v1/medias/upload_all`, {
+  const res = await fetchFrom(`Lark upload ${name}`, `${DOMAIN}/drive/v1/medias/upload_all`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await tenantToken()}` },
     body: form,
@@ -83,6 +84,22 @@ export async function uploadAttachment(name: string, data: Buffer, mime: string)
   const body = (await res.json()) as any;
   if (body.code !== 0) throw new Error(`Lark upload ${name}: ${body.code} ${body.msg}`);
   return body.data.file_token;
+}
+
+/**
+ * Add a dated entry to the post's `failure_history` (newest first). Unlike `error` it is never cleared, so the
+ * reasons survive a successful retry. Never throws: a missing field must not stop a run.
+ */
+export async function addFailureHistory(tableId: string, rec: BaseRecord, reasons: string): Promise<void> {
+  try {
+    const when = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const before = String(rec.fields.failure_history ?? '');
+    const text = [`${when} (SGT)\n${reasons}`, before].filter(Boolean).join('\n\n').slice(0, 10_000);
+    await updateRecord(tableId, rec.id, { failure_history: text });
+    rec.fields.failure_history = text;
+  } catch (e) {
+    console.error(`(failure_history not saved: ${(e as Error).message})`);
+  }
 }
 
 /** Download a Base attachment (e.g. a `preview` file) by its file_token. */
