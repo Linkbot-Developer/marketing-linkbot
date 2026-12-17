@@ -130,7 +130,7 @@ planned → generating → pending_approval → approved → scheduled → publi
               ↑               │
               │               ├── rejected (with reason) → generating   (attempts + 1)
               │               └── deadline passed → skipped
-              └── failed (alert approver; retry allowed up to max attempts)
+              └── failed (alert approver; retried by the next daily runs, 3 runs in all)
 ```
 Only n8n changes statuses. The approver alone sets `approved` / `rejected` (via the card or Base). n8n checks that the clicker is the approver before accepting.
 

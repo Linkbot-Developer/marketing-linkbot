@@ -37,6 +37,12 @@ Generation then picks planned posts up to `ai_quota.generate_days_ahead` days ah
 
 After each post is ready, the runner calls n8n W4 so the approval card goes out at once. Failed posts, a crash, or running out of quota with posts close to their deadline are reported in the Marketing Alerts group. Posts already past their approval deadline are left alone, because n8n W7 skips them.
 
+## Failed posts are retried
+- A post that fails all its tries in one run is marked `failed`. The next daily runs try it again, up to 3 runs in all (3 × `max_generation_attempts` tries), while it can still be approved in time. Each failed post gets its own alert in the group with the reason for every try and what happens next. The same reasons are saved in Lark Base: `error` holds the latest run (cleared when the post is tried again) and `failure_history` keeps every failed run with its date. After that, set its `status` to `planned` by hand.
+- Posts that failed while **publishing** are never rewritten: they were already approved.
+- "Instantly" and "instant" are replaced with "automatically" and "automatic" instead of failing the post. The other banned words still send it back for a rewrite.
+- A render may take up to 20 minutes (`src/net.ts`). Node's `fetch` gives up after 5, which made slow video renders fail with "fetch failed".
+
 ## Publishing (W8): Facebook and Instagram
 `npm run publish` posts every **approved** post whose `scheduled_at` has come, on the platforms in Settings `publish_platforms` (now Facebook and Instagram), through the Meta Graph API (`src/meta.ts`). n8n W8 checks every 15 minutes and, when something is due, starts it through the server's `POST /jobs/publish`.
 - The media are the post's `preview` attachments. Facebook: text, photo, multi-photo post (for carousels) and video. Instagram: image, carousel and Reel.
